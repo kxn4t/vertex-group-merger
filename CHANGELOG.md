@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Add a search field to filter the source group list by name (Shift+Click range selection only affects the groups shown)
 - Show the number of selected source groups above the list
+- Add a header checkbox to the source group list: selects all shown groups when nothing is selected, otherwise clears all selections
 
 ### Changed
 
@@ -27,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - マージ元グループの一覧を名前で絞り込める検索欄を追加しました（Shift+クリックの範囲選択は表示中のグループだけが対象です）。
 - 選択中のマージ元グループの数を一覧の上に表示するようにしました。
+- マージ元グループ一覧の見出しにチェックボックスを追加しました。何も選択していないときに押すと表示中のグループがすべて選択され、選択があるときに押すとすべて解除されます。
 
 ### 変更
 

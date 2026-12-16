@@ -23,7 +23,8 @@ translations_dict = {
 
         # Panel UI strings
         ("*", "Select a mesh object with vertex groups"): "頂点グループを持つメッシュオブジェクトを選択してください",
-        ("*", "Select Source Groups"): "マージ元グループを選択",
+        # Kept short: shares the header row with the select-all checkbox and the count
+        ("*", "Select Source Groups"): "マージ元グループ",
         ("*", "{count} selected"): "{count}個選択中",
         ("*", "Search"): "検索",
         ("*", "Show only source groups whose name contains this text"): "名前にこの文字列を含むマージ元グループだけを表示",
@@ -42,6 +43,12 @@ translations_dict = {
         ("*", "Toggle this source group (Shift+Click: apply to the range from the previously clicked group)"): "このマージ元グループの選択を切り替え（Shift+クリック：前回クリックしたグループからの範囲にまとめて適用）",
         ("*", "Toggle Source Group"): "マージ元グループの選択を切り替え",
         ("Operator", "Toggle Source Group"): "マージ元グループの選択を切り替え",
+        # Toggle all source groups operator (header checkbox above the list)
+        ("*", "Select all shown source groups, or clear all selections if any group is selected"): "表示中のマージ元グループをすべて選択（選択中のグループがあるときはすべて解除）",
+        ("*", "Clear all source group selections (including groups hidden by the search)"): "マージ元グループの選択をすべて解除（検索で非表示のグループも含む）",
+        ("*", "Select all source groups shown in the list"): "一覧に表示中のマージ元グループをすべて選択",
+        ("*", "Toggle All Source Groups"): "マージ元グループをすべて選択／解除",
+        ("Operator", "Toggle All Source Groups"): "マージ元グループをすべて選択／解除",
 
         # Success messages (complete sentences with placeholders)
         ("*", "Groups {source} merged into {target}"): "{source}を{target}にマージしました",

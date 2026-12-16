@@ -10,6 +10,7 @@ You can quickly merge vertex groups without having to set up multiple Vertex Wei
 - **Group Preservation**: Option to keep source groups after merging
 - **Range Selection**: Shift+Click to select multiple vertex groups at once
 - **Search**: Filter the source group list by name
+- **Select All / Clear All**: Header checkbox to select all shown groups or clear all selections
 
 ## How to Use
 1. Select a mesh object with vertex groups
@@ -49,6 +50,12 @@ Type in the search field above the source groups list to show only the vertex gr
 
 - Shift+Click range selection only affects the groups currently shown in the list
 - Groups that are checked stay checked even when hidden by the search, and they are merged too. The number of selected groups is shown at the top right of the list
+
+## Select All / Clear All
+The checkbox at the left of the "Select Source Groups" header works like the one in a mail client:
+
+- **When nothing is selected**: Selects all vertex groups shown in the list (only the matching ones while searching)
+- **When any group is selected**: Clears all selections, including groups hidden by the search
 
 ## Requirements
 Blender 4.2.0 or higher

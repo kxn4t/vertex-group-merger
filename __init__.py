@@ -391,6 +391,52 @@ class MESH_OT_toggle_source_group(Operator):
         return {"FINISHED"}
 
 
+class MESH_OT_toggle_all_source_groups(Operator):
+    """Select all shown source groups, or clear all selections if any group is selected"""
+
+    bl_idname = "mesh.toggle_all_source_groups"
+    bl_label = "Toggle All Source Groups"
+    bl_options = {"UNDO", "INTERNAL"}
+
+    @classmethod
+    def poll(cls, context) -> bool:
+        settings = context.scene.vertex_group_merger
+        # Clearing needs a selection, selecting needs at least one shown group
+        return any(
+            item.use or matches_filter(item.name, settings.filter_text)
+            for item in settings.source_groups
+        )
+
+    @classmethod
+    def description(cls, context, properties) -> str:
+        settings = context.scene.vertex_group_merger
+        if any(item.use for item in settings.source_groups):
+            message = "Clear all source group selections (including groups hidden by the search)"
+        else:
+            message = "Select all source groups shown in the list"
+        return bpy.app.translations.pgettext_tip(message)
+
+    def execute(self, context) -> Set[str]:
+        settings = context.scene.vertex_group_merger
+        items = settings.source_groups
+
+        # Like a mail client's header checkbox: clear when anything is selected
+        # (hidden groups included, matching the selected count), otherwise
+        # select only the groups the search leaves visible
+        if any(item.use for item in items):
+            for item in items:
+                item.use = False
+        else:
+            for item in items:
+                if matches_filter(item.name, settings.filter_text):
+                    item.use = True
+
+        # The previous anchor no longer relates to the current selection
+        _range_selection_state["last_clicked_index"] = -1
+
+        return {"FINISHED"}
+
+
 def generate_vertex_group_name(obj) -> str:
     """Generate a default vertex group name following Blender's naming convention."""
     base = "Group"
@@ -632,7 +678,17 @@ class VIEW3D_PT_vertex_group_merger(Panel):
         # search filter, so always show how many are selected in total
         selected_count = sum(1 for item in settings.source_groups if item.use)
         row = box.row()
-        row.label(text=bpy.app.translations.pgettext("Select Source Groups"))
+        # Header checkbox above the list's checkbox column (select all / clear all).
+        # Blender has no "partially checked" icon, so any selection shows as checked.
+        # An aligned sub-row drops the item spacing between checkbox and label
+        head = row.row(align=True)
+        head.operator(
+            MESH_OT_toggle_all_source_groups.bl_idname,
+            text="",
+            icon="CHECKBOX_HLT" if selected_count else "CHECKBOX_DEHLT",
+            emboss=False,
+        )
+        head.label(text=bpy.app.translations.pgettext("Select Source Groups"))
         sub = row.row()
         sub.alignment = "RIGHT"
         sub.label(
@@ -707,6 +763,7 @@ classes: List[Any] = [
     MESH_UL_merge_source_groups,
     MESH_OT_update_source_groups_list,
     MESH_OT_toggle_source_group,
+    MESH_OT_toggle_all_source_groups,
     MESH_OT_add_target_vertex_group,
     VertexGroupMergerSettings,
     MESH_OT_merge_vertex_groups,
