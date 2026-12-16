@@ -20,15 +20,10 @@ translations_dict = {
         ("*", "Add source groups to target"): "マージ元グループのウェイトをマージ先に加算",
         ("*", "Subtract"): "減算",
         ("*", "Subtract source groups from target (vertices with zero weight will be removed)"): "マージ元グループのウェイトをマージ先から減算（ウェイトがゼロになった頂点は削除されます）",
-        ("*", "Range Selection Mode"): "範囲選択モード",
-        ("*", "Enable range selection for vertex group checkboxes"): "頂点グループの範囲選択を有効化",
-        
+
         # Panel UI strings
         ("*", "Select a mesh object with vertex groups"): "頂点グループを持つメッシュオブジェクトを選択してください",
         ("*", "Select Source Groups"): "マージ元グループを選択",
-        ("*", "Range Selection Mode Active"): "範囲選択モード有効",
-        ("*", "Click another checkbox to select range"): "別のチェックボックスをクリックして範囲を選択",
-        ("*", "Click a checkbox to start range selection"): "チェックボックスをクリックして範囲選択を開始",
         ("*", "Merge Selected Groups"): "選択した頂点グループをマージ",
         ("*", "Switch to Weight Paint Mode"): "ウェイトペイントモードに切り替え",
         
@@ -40,7 +35,11 @@ translations_dict = {
         ("*", "Add Target Vertex Group"): "マージ先頂点グループを追加",
         ("Operator", "Add Target Vertex Group"): "マージ先頂点グループを追加",
         ("*", "Name of the new vertex group"): "新しい頂点グループの名前",
-        
+        # Toggle source group operator (checkbox in the source list)
+        ("*", "Toggle this source group (Shift+Click: apply to the range from the previously clicked group)"): "このマージ元グループの選択を切り替え（Shift+クリック：前回クリックしたグループからの範囲にまとめて適用）",
+        ("*", "Toggle Source Group"): "マージ元グループの選択を切り替え",
+        ("Operator", "Toggle Source Group"): "マージ元グループの選択を切り替え",
+
         # Success messages (complete sentences with placeholders)
         ("*", "Groups {source} merged into {target}"): "{source}を{target}にマージしました",
         ("*", "Groups {source} subtracted from {target}"): "{source}を{target}から減算しました",
