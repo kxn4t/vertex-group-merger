@@ -6,6 +6,7 @@ translations_dict = {
         # Operator labels and descriptions
         ("*", "Merge selected vertex groups into specified target group"): "選択した頂点グループを指定したマージ先グループにマージ",
         ("*", "Merge Vertex Groups"): "頂点グループをマージ",
+        ("Operator", "Merge Vertex Groups"): "頂点グループをマージ",
         
         # Property labels and descriptions
         ("*", "Target Group"): "マージ先グループ",

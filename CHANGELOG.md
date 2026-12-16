@@ -26,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Fix merging into another object's same-named vertex groups when the active object was changed while the panel was not visible; merging is now disabled until the panel refreshes the source group list
+- Fix the merge operator name not being translated in operator search and the undo history
 
 ### 追加
 
@@ -41,6 +42,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### 修正
 
 - パネルが表示されていない状態でアクティブオブジェクトを切り替えてマージすると、切り替え先のオブジェクトにある同じ名前の頂点グループがマージ・削除される問題を修正しました。パネルでマージ元グループの一覧が更新されるまで、マージは実行できなくなります。
+- オペレーター検索や操作履歴で、マージのオペレーター名が翻訳されていなかった問題を修正しました。
 
 ## [0.6.0] - 2026-04-01
 
