@@ -1,3 +1,5 @@
+from contextlib import contextmanager
+
 import bpy
 from bpy.app.handlers import persistent
 from bpy.props import (
@@ -249,13 +251,114 @@ def matches_filter(name: str, filter_text: str) -> bool:
     return not filter_text or filter_text.lower() in name.lower()
 
 
+# Set while the add-on itself writes `use` (range fill, select all, list rebuild)
+# so those writes are not handled as clicks by source_use_update
+_use_update_state = {"suppressed": False}
+
+
+@contextmanager
+def suppress_use_update():
+    previous = _use_update_state["suppressed"]
+    _use_update_state["suppressed"] = True
+    try:
+        yield
+    finally:
+        _use_update_state["suppressed"] = previous
+
+
+# Filled in by MESH_OT_read_event_state.invoke()
+_event_state = {"shift": False}
+
+
+class MESH_OT_read_event_state(Operator):
+    """Read the current modifier key state (used by the source list checkboxes)"""
+
+    bl_idname = "mesh.vgm_read_event_state"
+    bl_label = "Read Event State"
+    bl_options = {"INTERNAL"}
+
+    def invoke(self, context, event) -> Set[str]:
+        _event_state["shift"] = event.shift
+        # Nothing to change or undo, the call is only made to read the event
+        return {"CANCELLED"}
+
+
+def is_shift_held() -> bool:
+    """Whether Shift is held right now.
+
+    Property update callbacks receive no event, but an operator called with
+    INVOKE_DEFAULT from Python gets the window's current event state, which
+    includes the modifier keys. Without a window (e.g. --background) the
+    operator does not run and this returns False.
+    """
+    _event_state["shift"] = False
+    try:
+        bpy.ops.mesh.vgm_read_event_state("INVOKE_DEFAULT")
+    except RuntimeError:
+        return False
+    return _event_state["shift"]
+
+
+def handle_source_toggle(context, index: int, extend: bool) -> None:
+    """React to a checkbox the user just toggled (its new value is already set)"""
+    settings = context.scene.vertex_group_merger
+    items = settings.source_groups
+
+    if not 0 <= index < len(items):
+        return
+
+    item = items[index]
+    new_state: bool = item.use
+    filter_text: str = settings.filter_text
+
+    # An anchor hidden by the search filter is not shown to the user,
+    # so treat it as missing and fall back to a plain toggle
+    anchor: int = _range_selection_state["last_clicked_index"]
+    if (
+        extend
+        and 0 <= anchor < len(items)
+        and matches_filter(items[anchor].name, filter_text)
+    ):
+        start_idx, end_idx = sorted((anchor, index))
+        with suppress_use_update():
+            for i in range(start_idx, end_idx + 1):
+                # Never change groups hidden by the search filter
+                if matches_filter(items[i].name, filter_text):
+                    items[i].use = new_state
+
+    # The clicked group becomes the anchor for the next Shift+Click
+    _range_selection_state["last_clicked_index"] = index
+
+    # Show the checked group as the active vertex group
+    obj: Optional[Object] = context.active_object
+    if new_state and obj and obj.type == "MESH":
+        vg_index = obj.vertex_groups.find(item.name)
+        if vg_index >= 0:
+            obj.vertex_groups.active_index = vg_index
+
+
+def source_use_update(self, context) -> None:
+    """Called for every checkbox click, including each group passed while dragging"""
+    if _use_update_state["suppressed"]:
+        return
+
+    items = context.scene.vertex_group_merger.source_groups
+    index = next((i for i, item in enumerate(items) if item.name == self.name), -1)
+    handle_source_toggle(context, index, extend=is_shift_held())
+
+
 class VertexGroupItem(PropertyGroup):
     """Source vertex group item"""
 
     name: StringProperty(name="Name", default="")
-    # Drawn as an operator button (MESH_OT_toggle_source_group) rather than a
-    # property checkbox, so no update callback: Shift could not be detected there
-    use: BoolProperty(name="Use", default=False)
+    # Drawn as a plain property checkbox so Blender's drag-toggle keeps working;
+    # Shift+Click is detected inside the update callback
+    use: BoolProperty(
+        name="Use",
+        description="Merge this group into the target (Shift+Click: apply to the range from the previously clicked group, drag: toggle several groups)",
+        default=False,
+        update=source_use_update,
+    )
 
 
 class MESH_UL_merge_source_groups(UIList):
@@ -276,27 +379,12 @@ class MESH_UL_merge_source_groups(UIList):
 
         if self.layout_type not in {"DEFAULT", "COMPACT"}:
             layout.alignment = "CENTER"
-            op = layout.operator(
-                MESH_OT_toggle_source_group.bl_idname,
-                text="",
-                icon=icon_value,
-                emboss=False,
-            )
-            op.index = index
+            layout.prop(item, "use", text="", icon=icon_value, emboss=False)
             return
 
         # Default layout handling
         row = layout.row()
-
-        # Drawn as an operator button instead of a property checkbox:
-        # property update callbacks receive no event, so Shift could not be detected
-        op = row.operator(
-            MESH_OT_toggle_source_group.bl_idname,
-            text="",
-            icon=icon_value,
-            emboss=False,
-        )
-        op.index = index
+        row.prop(item, "use", text="", icon=icon_value, emboss=False)
         row.label(text=item.name, translate=False)
 
     def filter_items(self, context, data, propname):
@@ -333,64 +421,6 @@ class MESH_UL_merge_source_groups(UIList):
         )
 
 
-class MESH_OT_toggle_source_group(Operator):
-    """Toggle this source group (Shift+Click: apply to the range from the previously clicked group)"""
-
-    bl_idname = "mesh.toggle_source_group"
-    bl_label = "Toggle Source Group"
-    bl_options = {"UNDO", "INTERNAL"}
-
-    index: IntProperty(name="Index", default=-1, options={"SKIP_SAVE"})
-    extend: BoolProperty(
-        name="Extend",
-        description="Apply the new state to the range from the previously clicked group",
-        default=False,
-        options={"SKIP_SAVE"},
-    )
-
-    def invoke(self, context, event) -> Set[str]:
-        self.extend = event.shift
-        return self.execute(context)
-
-    def execute(self, context) -> Set[str]:
-        settings = context.scene.vertex_group_merger
-        items = settings.source_groups
-
-        if not 0 <= self.index < len(items):
-            return {"CANCELLED"}
-
-        item = items[self.index]
-        new_state: bool = not item.use
-        filter_text: str = settings.filter_text
-
-        # An anchor hidden by the search filter is not shown to the user,
-        # so treat it as missing and fall back to a plain toggle
-        anchor: int = _range_selection_state["last_clicked_index"]
-        if (
-            self.extend
-            and 0 <= anchor < len(items)
-            and matches_filter(items[anchor].name, filter_text)
-        ):
-            start_idx, end_idx = sorted((anchor, self.index))
-            for i in range(start_idx, end_idx + 1):
-                # Never change groups hidden by the search filter
-                if matches_filter(items[i].name, filter_text):
-                    items[i].use = new_state
-        item.use = new_state
-
-        # The clicked group becomes the anchor for the next Shift+Click
-        _range_selection_state["last_clicked_index"] = self.index
-
-        # Show the checked group as the active vertex group
-        obj: Optional[Object] = context.active_object
-        if new_state and obj and obj.type == "MESH":
-            vg_index = obj.vertex_groups.find(item.name)
-            if vg_index >= 0:
-                obj.vertex_groups.active_index = vg_index
-
-        return {"FINISHED"}
-
-
 class MESH_OT_toggle_all_source_groups(Operator):
     """Select all shown source groups, or clear all selections if any group is selected"""
 
@@ -423,13 +453,14 @@ class MESH_OT_toggle_all_source_groups(Operator):
         # Like a mail client's header checkbox: clear when anything is selected
         # (hidden groups included, matching the selected count), otherwise
         # select only the groups the search leaves visible
-        if any(item.use for item in items):
-            for item in items:
-                item.use = False
-        else:
-            for item in items:
-                if matches_filter(item.name, settings.filter_text):
-                    item.use = True
+        with suppress_use_update():
+            if any(item.use for item in items):
+                for item in items:
+                    item.use = False
+            else:
+                for item in items:
+                    if matches_filter(item.name, settings.filter_text):
+                        item.use = True
 
         # The previous anchor no longer relates to the current selection
         _range_selection_state["last_clicked_index"] = -1
@@ -577,13 +608,14 @@ def update_source_groups(self, context) -> None:
 
     settings.source_groups.clear()
 
-    for vg in obj.vertex_groups:
-        if vg.name == settings.target_group:
-            continue
+    with suppress_use_update():
+        for vg in obj.vertex_groups:
+            if vg.name == settings.target_group:
+                continue
 
-        item = settings.source_groups.add()
-        item.name = vg.name
-        item.use = False
+            item = settings.source_groups.add()
+            item.name = vg.name
+            item.use = False
 
 
 def needs_update(context) -> bool:
@@ -762,7 +794,7 @@ classes: List[Any] = [
     VertexGroupItem,
     MESH_UL_merge_source_groups,
     MESH_OT_update_source_groups_list,
-    MESH_OT_toggle_source_group,
+    MESH_OT_read_event_state,
     MESH_OT_toggle_all_source_groups,
     MESH_OT_add_target_vertex_group,
     VertexGroupMergerSettings,

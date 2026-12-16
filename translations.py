@@ -39,10 +39,8 @@ translations_dict = {
         ("*", "Add Target Vertex Group"): "マージ先頂点グループを追加",
         ("Operator", "Add Target Vertex Group"): "マージ先頂点グループを追加",
         ("*", "Name of the new vertex group"): "新しい頂点グループの名前",
-        # Toggle source group operator (checkbox in the source list)
-        ("*", "Toggle this source group (Shift+Click: apply to the range from the previously clicked group)"): "このマージ元グループの選択を切り替え（Shift+クリック：前回クリックしたグループからの範囲にまとめて適用）",
-        ("*", "Toggle Source Group"): "マージ元グループの選択を切り替え",
-        ("Operator", "Toggle Source Group"): "マージ元グループの選択を切り替え",
+        # Checkbox in the source list (tooltip of VertexGroupItem.use)
+        ("*", "Merge this group into the target (Shift+Click: apply to the range from the previously clicked group, drag: toggle several groups)"): "このグループをマージ先にマージ（Shift+クリック：前回クリックしたグループからの範囲にまとめて適用、ドラッグ：複数のグループをまとめて切り替え）",
         # Toggle all source groups operator (header checkbox above the list)
         ("*", "Select all shown source groups, or clear all selections if any group is selected"): "表示中のマージ元グループをすべて選択（選択中のグループがあるときはすべて解除）",
         ("*", "Clear all source group selections (including groups hidden by the search)"): "マージ元グループの選択をすべて解除（検索で非表示のグループも含む）",

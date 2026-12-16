@@ -41,6 +41,8 @@ Hold Shift while clicking a checkbox to select multiple vertex groups at once.
 
 The range always starts from the last clicked checkbox, so you can keep extending the selection with further Shift+Clicks.
 
+You can also drag across checkboxes to toggle several vertex groups at once.
+
 ### Examples
 - **To turn ON a range**: Click Group_01 (OFF→ON), then Shift+Click Group_05 (OFF→ON). Result: Group_01 through Group_05 will all be turned ON
 - **To turn OFF a range**: Click Group_03 (ON→OFF), then Shift+Click Group_07 (ON→OFF). Result: Group_03 through Group_07 will all be turned OFF
