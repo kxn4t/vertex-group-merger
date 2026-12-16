@@ -48,12 +48,25 @@ class MESH_OT_merge_vertex_groups(Operator):
     @classmethod
     def poll(cls, context) -> bool:
         obj = context.active_object
-        return (
+        if not (
             obj
             and obj.type == "MESH"
             and obj.mode != "EDIT"
             and len(obj.vertex_groups) > 1
-        )
+        ):
+            return False
+
+        # The checks belong to the list the user last saw; never apply them to
+        # another object (or to renamed groups) whose list was not rebuilt yet
+        if not source_list_is_current(context):
+            cls.poll_message_set(
+                bpy.app.translations.pgettext_tip(
+                    "The source group list is out of date. Open the Vertex Group Merger panel in the sidebar to refresh it"
+                )
+            )
+            return False
+
+        return True
 
     def execute(self, context) -> Set[str]:
         obj: Object = context.active_object
@@ -554,6 +567,15 @@ class VertexGroupMergerSettings(PropertyGroup):
     source_groups: CollectionProperty(type=VertexGroupItem)
     active_source_index: IntProperty(update=active_source_index_update)
 
+    # Object the source list was built for (name_full), stored next to the list
+    # so undo and file load keep both consistent
+    source_object: StringProperty(
+        name="Source Object",
+        description="Object the source group list was built for",
+        default="",
+        options={"HIDDEN"},
+    )
+
     # Redefined in register() with update callback
     target_group: StringProperty(
         name="Target Group",
@@ -595,17 +617,14 @@ class VertexGroupMergerSettings(PropertyGroup):
     )
 
 
-def update_source_groups(self, context) -> None:
-    """Update source groups list"""
-    obj: Optional[Object] = context.active_object
-    if not obj or obj.type != "MESH":
-        return
-
-    settings = context.scene.vertex_group_merger
+def rebuild_source_groups(scene, obj: Object) -> None:
+    """Rebuild the scene's source list from the object's vertex groups"""
+    settings = scene.vertex_group_merger
 
     # Indices change on rebuild, so the range selection anchor is no longer valid
     _range_selection_state["last_clicked_index"] = -1
 
+    settings.source_object = obj.name_full
     settings.source_groups.clear()
 
     with suppress_use_update():
@@ -616,6 +635,69 @@ def update_source_groups(self, context) -> None:
             item = settings.source_groups.add()
             item.name = vg.name
             item.use = False
+
+
+def update_source_groups(self, context) -> None:
+    """Update source groups list"""
+    obj: Optional[Object] = context.active_object
+    if not obj or obj.type != "MESH":
+        return
+
+    rebuild_source_groups(context.scene, obj)
+
+
+_rebuild_state = {"pending": False}
+
+
+def schedule_source_list_rebuild(context) -> None:
+    """Rebuild the list for the panel's scene and object from a timer.
+
+    Draw code may not change data, so the rebuild runs right after the draw.
+    The scene and object are captured here instead of read from the timer's
+    context, so the rebuilt list always matches what the panel checks against.
+    """
+    obj: Optional[Object] = context.active_object
+    if _rebuild_state["pending"] or not obj or obj.type != "MESH":
+        return
+
+    scene = context.scene
+    _rebuild_state["pending"] = True
+
+    def timer_update():
+        _rebuild_state["pending"] = False
+        try:
+            rebuild_source_groups(scene, obj)
+        except ReferenceError:
+            # The scene or object was removed (or replaced by undo) meanwhile;
+            # the next draw schedules a new rebuild if one is still needed
+            return None
+        for window in bpy.context.window_manager.windows:
+            for area in window.screen.areas:
+                if area.type == "VIEW_3D":
+                    area.tag_redraw()
+        return None
+
+    bpy.app.timers.register(timer_update, first_interval=0.01)
+
+
+def source_list_is_current(context) -> bool:
+    """Whether the source list was built for the active object and still matches it.
+
+    The list is only rebuilt when the panel is drawn, so it goes stale when the
+    active object or its vertex groups change while the panel is not visible.
+    """
+    obj: Optional[Object] = context.active_object
+    if not obj or obj.type != "MESH":
+        return False
+
+    settings = context.scene.vertex_group_merger
+    if settings.source_object != obj.name_full:
+        return False
+
+    expected_names = [
+        vg.name for vg in obj.vertex_groups if vg.name != settings.target_group
+    ]
+    return [item.name for item in settings.source_groups] == expected_names
 
 
 def needs_update(context) -> bool:
@@ -679,14 +761,11 @@ class VIEW3D_PT_vertex_group_merger(Panel):
             )
             return
 
-        # Simple update check and schedule if needed
-        if needs_update(context):
-
-            def timer_update():
-                bpy.ops.mesh.update_source_groups_list()
-                return None
-
-            bpy.app.timers.register(timer_update, first_interval=0.01)
+        # Rebuild when the object, target or vertex groups changed, and also
+        # whenever the list does not belong to the active object (e.g. after the
+        # object was renamed), so the merge operator's stale-list check can pass
+        if needs_update(context) or not source_list_is_current(context):
+            schedule_source_list_rebuild(context)
 
         # Target group selection
         row = layout.row(align=True)

@@ -6,6 +6,7 @@ translations_dict = {
         # Operator labels and descriptions
         ("*", "Merge selected vertex groups into specified target group"): "選択した頂点グループを指定したマージ先グループにマージ",
         ("*", "Merge Vertex Groups"): "頂点グループをマージ",
+        ("Operator", "Merge Vertex Groups"): "頂点グループをマージ",
         
         # Property labels and descriptions
         ("*", "Target Group"): "マージ先グループ",
@@ -34,6 +35,7 @@ translations_dict = {
         # Error messages
         ("*", "Target group not found"): "マージ先グループが見つかりません",
         ("*", "No source groups selected"): "マージ元グループが選択されていません",
+        ("*", "The source group list is out of date. Open the Vertex Group Merger panel in the sidebar to refresh it"): "マージ元グループの一覧が最新ではありません。サイドバーで Vertex Group Merger パネルを開くと更新されます",
         # Add target vertex group operator
         ("*", "Add a new vertex group and set it as the merge target"): "新しい頂点グループを追加してマージ先に設定",
         ("*", "Add Target Vertex Group"): "マージ先頂点グループを追加",
