@@ -1,4 +1,7 @@
+from contextlib import contextmanager
+
 import bpy
+from bpy.app.handlers import persistent
 from bpy.props import (
     BoolProperty,
     IntProperty,
@@ -11,11 +14,23 @@ from bpy.types import Operator, Panel, PropertyGroup, UIList, Object, VertexGrou
 from typing import List, Dict, Set, Optional, Any
 from .translations import translations_dict
 
-# Global state for range selection to avoid Blender's property modification restrictions
+# Anchor for Shift+Click range selection (index into source_groups, -1 = none)
 _range_selection_state = {
     "last_clicked_index": -1,
-    "prev_active_object": None,
 }
+
+
+@persistent
+def reset_range_anchor(*_args) -> None:
+    """Forget the anchor when undo/redo/file load changes the checks behind it"""
+    _range_selection_state["last_clicked_index"] = -1
+
+
+_anchor_reset_handlers = (
+    bpy.app.handlers.undo_post,
+    bpy.app.handlers.redo_post,
+    bpy.app.handlers.load_post,
+)
 
 # Tracking for UI updates
 _last_object_id = None
@@ -90,18 +105,6 @@ class MESH_OT_merge_vertex_groups(Operator):
 
         if target_group_index >= 0:
             obj.vertex_groups.active_index = target_group_index
-
-        # Reset range selection mode after merge operation using timer
-        if settings.range_selection_mode:
-            scene = context.scene
-
-            def reset_range_mode_after_merge():
-                global _range_selection_state
-                scene.vertex_group_merger.range_selection_mode = False
-                _range_selection_state["last_clicked_index"] = -1
-                return None
-
-            bpy.app.timers.register(reset_range_mode_after_merge, first_interval=0.01)
 
         return {"FINISHED"}
 
@@ -242,12 +245,120 @@ class MESH_OT_merge_vertex_groups(Operator):
         return removed_vertices
 
 
+def matches_filter(name: str, filter_text: str) -> bool:
+    """Case-insensitive partial match shared by the list display and range selection"""
+    filter_text = filter_text.strip()
+    return not filter_text or filter_text.lower() in name.lower()
+
+
+# Set while the add-on itself writes `use` (range fill, select all, list rebuild)
+# so those writes are not handled as clicks by source_use_update
+_use_update_state = {"suppressed": False}
+
+
+@contextmanager
+def suppress_use_update():
+    previous = _use_update_state["suppressed"]
+    _use_update_state["suppressed"] = True
+    try:
+        yield
+    finally:
+        _use_update_state["suppressed"] = previous
+
+
+# Filled in by MESH_OT_read_event_state.invoke()
+_event_state = {"shift": False}
+
+
+class MESH_OT_read_event_state(Operator):
+    """Read the current modifier key state (used by the source list checkboxes)"""
+
+    bl_idname = "mesh.vgm_read_event_state"
+    bl_label = "Read Event State"
+    bl_options = {"INTERNAL"}
+
+    def invoke(self, context, event) -> Set[str]:
+        _event_state["shift"] = event.shift
+        # Nothing to change or undo, the call is only made to read the event
+        return {"CANCELLED"}
+
+
+def is_shift_held() -> bool:
+    """Whether Shift is held right now.
+
+    Property update callbacks receive no event, but an operator called with
+    INVOKE_DEFAULT from Python gets the window's current event state, which
+    includes the modifier keys. Without a window (e.g. --background) the
+    operator does not run and this returns False.
+    """
+    _event_state["shift"] = False
+    try:
+        bpy.ops.mesh.vgm_read_event_state("INVOKE_DEFAULT")
+    except RuntimeError:
+        return False
+    return _event_state["shift"]
+
+
+def handle_source_toggle(context, index: int, extend: bool) -> None:
+    """React to a checkbox the user just toggled (its new value is already set)"""
+    settings = context.scene.vertex_group_merger
+    items = settings.source_groups
+
+    if not 0 <= index < len(items):
+        return
+
+    item = items[index]
+    new_state: bool = item.use
+    filter_text: str = settings.filter_text
+
+    # An anchor hidden by the search filter is not shown to the user,
+    # so treat it as missing and fall back to a plain toggle
+    anchor: int = _range_selection_state["last_clicked_index"]
+    if (
+        extend
+        and 0 <= anchor < len(items)
+        and matches_filter(items[anchor].name, filter_text)
+    ):
+        start_idx, end_idx = sorted((anchor, index))
+        with suppress_use_update():
+            for i in range(start_idx, end_idx + 1):
+                # Never change groups hidden by the search filter
+                if matches_filter(items[i].name, filter_text):
+                    items[i].use = new_state
+
+    # The clicked group becomes the anchor for the next Shift+Click
+    _range_selection_state["last_clicked_index"] = index
+
+    # Show the checked group as the active vertex group
+    obj: Optional[Object] = context.active_object
+    if new_state and obj and obj.type == "MESH":
+        vg_index = obj.vertex_groups.find(item.name)
+        if vg_index >= 0:
+            obj.vertex_groups.active_index = vg_index
+
+
+def source_use_update(self, context) -> None:
+    """Called for every checkbox click, including each group passed while dragging"""
+    if _use_update_state["suppressed"]:
+        return
+
+    items = context.scene.vertex_group_merger.source_groups
+    index = next((i for i, item in enumerate(items) if item.name == self.name), -1)
+    handle_source_toggle(context, index, extend=is_shift_held())
+
+
 class VertexGroupItem(PropertyGroup):
     """Source vertex group item"""
 
     name: StringProperty(name="Name", default="")
-    # Redefined in register() with update callback
-    use: BoolProperty(name="Use", default=False)
+    # Drawn as a plain property checkbox so Blender's drag-toggle keeps working;
+    # Shift+Click is detected inside the update callback
+    use: BoolProperty(
+        name="Use",
+        description="Merge this group into the target (Shift+Click: apply to the range from the previously clicked group, drag: toggle several groups)",
+        default=False,
+        update=source_use_update,
+    )
 
 
 class MESH_UL_merge_source_groups(UIList):
@@ -264,58 +375,95 @@ class MESH_UL_merge_source_groups(UIList):
         active_propname,
         index: int,
     ) -> None:
-        global _range_selection_state
-        settings = context.scene.vertex_group_merger
+        icon_value: str = "CHECKBOX_HLT" if item.use else "CHECKBOX_DEHLT"
 
         if self.layout_type not in {"DEFAULT", "COMPACT"}:
             layout.alignment = "CENTER"
-            layout.prop(item, "use", text="")
+            layout.prop(item, "use", text="", icon=icon_value, emboss=False)
             return
 
         # Default layout handling
         row = layout.row()
-
-        # Range selection mode visual feedback using global state
-        if (
-            settings.range_selection_mode
-            and _range_selection_state["last_clicked_index"] == index
-        ):
-            # Highlight last clicked item
-            row.alert = True
-
-        is_checked: bool = item.use
-        icon_value: str = "CHECKBOX_HLT" if is_checked else "CHECKBOX_DEHLT"
         row.prop(item, "use", text="", icon=icon_value, emboss=False)
         row.label(text=item.name, translate=False)
 
+    def filter_items(self, context, data, propname):
+        items = getattr(data, propname)
+        shown, hidden = self.bitflag_filter_item, 0
 
-class MESH_OT_apply_range_selection(Operator):
-    """Apply range selection safely"""
+        # Blender still applies the built-in "invert" flag on top of these flags,
+        # but its toggle is no longer drawn (see draw_filter), so cancel out any
+        # value left over from older versions to keep the list matching the search
+        if self.use_filter_invert:
+            shown, hidden = hidden, shown
 
-    bl_idname = "mesh.apply_range_selection"
-    bl_label = "Apply Range Selection"
-    bl_options = {"REGISTER", "UNDO", "INTERNAL"}
+        flt_flags = [
+            shown if matches_filter(item.name, data.filter_text) else hidden
+            for item in items
+        ]
 
-    start_index: IntProperty()
-    end_index: IntProperty()
-    target_state: BoolProperty()
+        # Same for the built-in "reverse" flag: Blender reverses whatever order
+        # is returned here, so return a reversed order to keep the list as is
+        flt_neworder: List[int] = []
+        if self.use_filter_sort_reverse:
+            flt_neworder = [len(items) - 1 - i for i in range(len(items))]
+
+        return flt_flags, flt_neworder
+
+    def draw_filter(self, context, layout) -> None:
+        # The built-in name filter and sort options do not apply to this list;
+        # searching is done with the field drawn above the list in the panel
+        layout.prop(
+            context.scene.vertex_group_merger,
+            "filter_text",
+            text="",
+            icon="VIEWZOOM",
+        )
+
+
+class MESH_OT_toggle_all_source_groups(Operator):
+    """Select all shown source groups, or clear all selections if any group is selected"""
+
+    bl_idname = "mesh.toggle_all_source_groups"
+    bl_label = "Toggle All Source Groups"
+    bl_options = {"UNDO", "INTERNAL"}
+
+    @classmethod
+    def poll(cls, context) -> bool:
+        settings = context.scene.vertex_group_merger
+        # Clearing needs a selection, selecting needs at least one shown group
+        return any(
+            item.use or matches_filter(item.name, settings.filter_text)
+            for item in settings.source_groups
+        )
+
+    @classmethod
+    def description(cls, context, properties) -> str:
+        settings = context.scene.vertex_group_merger
+        if any(item.use for item in settings.source_groups):
+            message = "Clear all source group selections (including groups hidden by the search)"
+        else:
+            message = "Select all source groups shown in the list"
+        return bpy.app.translations.pgettext_tip(message)
 
     def execute(self, context) -> Set[str]:
         settings = context.scene.vertex_group_merger
-        start_idx = min(self.start_index, self.end_index)
-        end_idx = max(self.start_index, self.end_index)
+        items = settings.source_groups
 
-        # Set flag to prevent callback recursion
-        settings.updating_range = True
+        # Like a mail client's header checkbox: clear when anything is selected
+        # (hidden groups included, matching the selected count), otherwise
+        # select only the groups the search leaves visible
+        with suppress_use_update():
+            if any(item.use for item in items):
+                for item in items:
+                    item.use = False
+            else:
+                for item in items:
+                    if matches_filter(item.name, settings.filter_text):
+                        item.use = True
 
-        try:
-            # Safely update items in range
-            for i in range(start_idx, end_idx + 1):
-                if i < len(settings.source_groups):
-                    settings.source_groups[i].use = self.target_state
-        finally:
-            # Always reset flag
-            settings.updating_range = False
+        # The previous anchor no longer relates to the current selection
+        _range_selection_state["last_clicked_index"] = -1
 
         return {"FINISHED"}
 
@@ -375,69 +523,8 @@ class MESH_OT_update_source_groups_list(Operator):
     bl_options = {"INTERNAL"}
 
     def execute(self, context) -> Set[str]:
-        # Reset range selection state and update source groups list
-        global _range_selection_state
-        _range_selection_state["last_clicked_index"] = -1
         update_source_groups(self, context)
         return {"FINISHED"}
-
-
-def handle_range_selection(current_item, context) -> None:
-    """Handle range selection logic using global state"""
-    global _range_selection_state
-    settings = context.scene.vertex_group_merger
-
-    # Get current clicked item index
-    current_index = -1
-    for i, item in enumerate(settings.source_groups):
-        if item.name == current_item.name:
-            current_index = i
-            break
-
-    if current_index == -1:
-        return
-
-    # Execute range selection if last clicked index exists and is different
-    if (
-        _range_selection_state["last_clicked_index"] != -1
-        and _range_selection_state["last_clicked_index"] != current_index
-    ):
-        # Use operator to safely apply range selection
-        bpy.ops.mesh.apply_range_selection(
-            start_index=_range_selection_state["last_clicked_index"],
-            end_index=current_index,
-            target_state=current_item.use,
-        )
-        # Reset start position after completing range selection
-        _range_selection_state["last_clicked_index"] = -1
-    else:
-        # Update last clicked index only for new start position or same checkbox
-        _range_selection_state["last_clicked_index"] = current_index
-
-
-# Callback when checkbox is changed to update standard list
-def item_use_update(self, context) -> None:
-    """Update standard list when checkbox is changed - extended for range selection"""
-    obj: Optional[Object] = context.active_object
-    if not obj or obj.type != "MESH":
-        return
-
-    settings = context.scene.vertex_group_merger
-
-    # Skip if we're currently updating range to prevent recursion
-    if getattr(settings, "updating_range", False):
-        return
-
-    # Normal processing
-    if self.use:
-        for i, vg in enumerate(obj.vertex_groups):
-            if vg.name == self.name:
-                obj.vertex_groups.active_index = i
-                break
-
-    # Range selection mode additional processing
-    if settings.range_selection_mode:
-        handle_range_selection(self, context)
 
 
 def active_source_index_update(self, context) -> None:
@@ -500,18 +587,11 @@ class VertexGroupMergerSettings(PropertyGroup):
         default="ADD",
     )
 
-    # Range selection properties
-    range_selection_mode: BoolProperty(
-        name="Range Selection Mode",
-        description="Enable range selection for vertex group checkboxes",
-        default=False,
-        update=lambda self, context: range_selection_mode_update(self, context),
-    )
-
-    updating_range: BoolProperty(
-        name="Updating Range",
-        description="Flag to prevent callback recursion during range updates",
-        default=False,
+    filter_text: StringProperty(
+        name="Search",
+        description="Show only source groups whose name contains this text",
+        default="",
+        options={"TEXTEDIT_UPDATE"},
     )
 
 
@@ -523,13 +603,12 @@ def update_source_groups(self, context) -> None:
 
     settings = context.scene.vertex_group_merger
 
-    # Suppress item_use_update callbacks during list rebuild
-    # Without this, each item.use = False triggers handle_range_selection
-    # in range selection mode, leaving the last group as the selection anchor
-    settings.updating_range = True
-    try:
-        settings.source_groups.clear()
+    # Indices change on rebuild, so the range selection anchor is no longer valid
+    _range_selection_state["last_clicked_index"] = -1
 
+    settings.source_groups.clear()
+
+    with suppress_use_update():
         for vg in obj.vertex_groups:
             if vg.name == settings.target_group:
                 continue
@@ -537,8 +616,6 @@ def update_source_groups(self, context) -> None:
             item = settings.source_groups.add()
             item.name = vg.name
             item.use = False
-    finally:
-        settings.updating_range = False
 
 
 def needs_update(context) -> bool:
@@ -589,8 +666,6 @@ class VIEW3D_PT_vertex_group_merger(Panel):
         )
 
     def draw(self, context) -> None:
-        global _range_selection_state
-
         layout = self.layout
         settings = context.scene.vertex_group_merger
         obj: Object = context.active_object
@@ -613,22 +688,6 @@ class VIEW3D_PT_vertex_group_merger(Panel):
 
             bpy.app.timers.register(timer_update, first_interval=0.01)
 
-        # Check if active object changed and reset global state
-        if _range_selection_state["prev_active_object"] != obj:
-            _range_selection_state["prev_active_object"] = obj
-            # Reset range selection state for new object
-            _range_selection_state["last_clicked_index"] = -1
-
-            # Reset range selection mode when object changes using timer
-            if settings.range_selection_mode:
-                scene = context.scene
-
-                def reset_range_mode():
-                    scene.vertex_group_merger.range_selection_mode = False
-                    return None
-
-                bpy.app.timers.register(reset_range_mode, first_interval=0.01)
-
         # Target group selection
         row = layout.row(align=True)
         row.prop_search(
@@ -647,15 +706,37 @@ class VIEW3D_PT_vertex_group_merger(Panel):
         # Source groups list
         box = layout.box()
 
-        # Range selection mode toggle
+        # Checked groups stay checked (and are merged) even when hidden by the
+        # search filter, so always show how many are selected in total
+        selected_count = sum(1 for item in settings.source_groups if item.use)
         row = box.row()
-        row.prop(
-            settings,
-            "range_selection_mode",
-            text=bpy.app.translations.pgettext("Range Selection Mode"),
+        # Header checkbox above the list's checkbox column (select all / clear all).
+        # Blender has no "partially checked" icon, so any selection shows as checked.
+        # An aligned sub-row drops the item spacing between checkbox and label
+        head = row.row(align=True)
+        head.operator(
+            MESH_OT_toggle_all_source_groups.bl_idname,
+            text="",
+            icon="CHECKBOX_HLT" if selected_count else "CHECKBOX_DEHLT",
+            emboss=False,
+        )
+        head.label(text=bpy.app.translations.pgettext("Select Source Groups"))
+        sub = row.row()
+        sub.alignment = "RIGHT"
+        sub.label(
+            text=bpy.app.translations.pgettext("{count} selected").format(
+                count=selected_count
+            )
         )
 
-        box.label(text=bpy.app.translations.pgettext("Select Source Groups"))
+        box.prop(
+            settings,
+            "filter_text",
+            text="",
+            icon="VIEWZOOM",
+            # Blender translates the placeholder itself
+            placeholder="Search",
+        )
 
         row = box.row()
 
@@ -669,26 +750,6 @@ class VIEW3D_PT_vertex_group_merger(Panel):
             "active_source_index",
             rows=5,
         )
-
-        # Range selection mode help text
-        if settings.range_selection_mode:
-            help_box = box.box()
-            help_box.label(
-                text=bpy.app.translations.pgettext("Range Selection Mode Active"),
-                icon="INFO",
-            )
-            if _range_selection_state["last_clicked_index"] >= 0:
-                help_box.label(
-                    text=bpy.app.translations.pgettext(
-                        "Click another checkbox to select range"
-                    )
-                )
-            else:
-                help_box.label(
-                    text=bpy.app.translations.pgettext(
-                        "Click a checkbox to start range selection"
-                    )
-                )
 
         # Options
         row = layout.row()
@@ -728,20 +789,13 @@ def target_group_update(self, context) -> None:
     bpy.app.timers.register(timer_update, first_interval=0.01)
 
 
-def range_selection_mode_update(self, context) -> None:
-    """Reset range selection state when mode is toggled"""
-    global _range_selection_state
-    if not self.range_selection_mode:
-        # Clear range selection state when mode is turned off
-        _range_selection_state["last_clicked_index"] = -1
-
-
 # Class registration/unregistration
 classes: List[Any] = [
     VertexGroupItem,
     MESH_UL_merge_source_groups,
     MESH_OT_update_source_groups_list,
-    MESH_OT_apply_range_selection,
+    MESH_OT_read_event_state,
+    MESH_OT_toggle_all_source_groups,
     MESH_OT_add_target_vertex_group,
     VertexGroupMergerSettings,
     MESH_OT_merge_vertex_groups,
@@ -756,19 +810,16 @@ def register() -> None:
     for cls in classes:
         bpy.utils.register_class(cls)
 
+    for handlers in _anchor_reset_handlers:
+        if reset_range_anchor not in handlers:
+            handlers.append(reset_range_anchor)
+
     # Add callback for target group selection change
     VertexGroupMergerSettings.target_group = StringProperty(
         name="Target Group",
         description="Selected groups will be merged into this group",
         default="",
         update=target_group_update,
-    )
-
-    # Set callback for checkbox change
-    VertexGroupItem.use = BoolProperty(
-        name="Use",
-        default=False,
-        update=item_use_update,
     )
 
     bpy.types.Scene.vertex_group_merger = PointerProperty(
@@ -779,6 +830,10 @@ def register() -> None:
 def unregister() -> None:
     # Unregister translations
     bpy.app.translations.unregister(__package__)
+
+    for handlers in _anchor_reset_handlers:
+        if reset_range_anchor in handlers:
+            handlers.remove(reset_range_anchor)
 
     del bpy.types.Scene.vertex_group_merger
 
