@@ -12,15 +12,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Add a search field to filter the source group list by name (Shift+Click range selection only affects the groups shown)
+- Show the number of selected source groups above the list
+
 ### Changed
 
 - Range selection now works by Shift+Clicking a checkbox; the "Range Selection Mode" toggle has been removed
 - Checkboxes in the source group list can no longer be toggled by dragging across them (needed to detect Shift+Click)
+- The list's built-in filter options (filter by name, sort by name, reverse, invert) are replaced by the search field
+
+### 追加
+
+- マージ元グループの一覧を名前で絞り込める検索欄を追加しました（Shift+クリックの範囲選択は表示中のグループだけが対象です）。
+- 選択中のマージ元グループの数を一覧の上に表示するようにしました。
 
 ### 変更
 
 - チェックボックスを Shift+クリックして範囲選択できるようにしました。「範囲選択モード」の切り替えは廃止しました。
 - Shift+クリックを判定するため、チェックボックスの上をドラッグしてまとめて切り替える操作は使えなくなりました。
+- 一覧の組み込みフィルター（名前での絞り込み、名前順の並べ替え、逆順、反転）は、検索欄に置き換えました。
 
 ## [0.6.0] - 2026-04-01
 

@@ -243,6 +243,12 @@ class MESH_OT_merge_vertex_groups(Operator):
         return removed_vertices
 
 
+def matches_filter(name: str, filter_text: str) -> bool:
+    """Case-insensitive partial match shared by the list display and range selection"""
+    filter_text = filter_text.strip()
+    return not filter_text or filter_text.lower() in name.lower()
+
+
 class VertexGroupItem(PropertyGroup):
     """Source vertex group item"""
 
@@ -293,6 +299,39 @@ class MESH_UL_merge_source_groups(UIList):
         op.index = index
         row.label(text=item.name, translate=False)
 
+    def filter_items(self, context, data, propname):
+        items = getattr(data, propname)
+        shown, hidden = self.bitflag_filter_item, 0
+
+        # Blender still applies the built-in "invert" flag on top of these flags,
+        # but its toggle is no longer drawn (see draw_filter), so cancel out any
+        # value left over from older versions to keep the list matching the search
+        if self.use_filter_invert:
+            shown, hidden = hidden, shown
+
+        flt_flags = [
+            shown if matches_filter(item.name, data.filter_text) else hidden
+            for item in items
+        ]
+
+        # Same for the built-in "reverse" flag: Blender reverses whatever order
+        # is returned here, so return a reversed order to keep the list as is
+        flt_neworder: List[int] = []
+        if self.use_filter_sort_reverse:
+            flt_neworder = [len(items) - 1 - i for i in range(len(items))]
+
+        return flt_flags, flt_neworder
+
+    def draw_filter(self, context, layout) -> None:
+        # The built-in name filter and sort options do not apply to this list;
+        # searching is done with the field drawn above the list in the panel
+        layout.prop(
+            context.scene.vertex_group_merger,
+            "filter_text",
+            text="",
+            icon="VIEWZOOM",
+        )
+
 
 class MESH_OT_toggle_source_group(Operator):
     """Toggle this source group (Shift+Click: apply to the range from the previously clicked group)"""
@@ -322,14 +361,22 @@ class MESH_OT_toggle_source_group(Operator):
 
         item = items[self.index]
         new_state: bool = not item.use
+        filter_text: str = settings.filter_text
 
+        # An anchor hidden by the search filter is not shown to the user,
+        # so treat it as missing and fall back to a plain toggle
         anchor: int = _range_selection_state["last_clicked_index"]
-        if self.extend and 0 <= anchor < len(items):
+        if (
+            self.extend
+            and 0 <= anchor < len(items)
+            and matches_filter(items[anchor].name, filter_text)
+        ):
             start_idx, end_idx = sorted((anchor, self.index))
             for i in range(start_idx, end_idx + 1):
-                items[i].use = new_state
-        else:
-            item.use = new_state
+                # Never change groups hidden by the search filter
+                if matches_filter(items[i].name, filter_text):
+                    items[i].use = new_state
+        item.use = new_state
 
         # The clicked group becomes the anchor for the next Shift+Click
         _range_selection_state["last_clicked_index"] = self.index
@@ -463,6 +510,13 @@ class VertexGroupMergerSettings(PropertyGroup):
         default="ADD",
     )
 
+    filter_text: StringProperty(
+        name="Search",
+        description="Show only source groups whose name contains this text",
+        default="",
+        options={"TEXTEDIT_UPDATE"},
+    )
+
 
 def update_source_groups(self, context) -> None:
     """Update source groups list"""
@@ -574,7 +628,27 @@ class VIEW3D_PT_vertex_group_merger(Panel):
         # Source groups list
         box = layout.box()
 
-        box.label(text=bpy.app.translations.pgettext("Select Source Groups"))
+        # Checked groups stay checked (and are merged) even when hidden by the
+        # search filter, so always show how many are selected in total
+        selected_count = sum(1 for item in settings.source_groups if item.use)
+        row = box.row()
+        row.label(text=bpy.app.translations.pgettext("Select Source Groups"))
+        sub = row.row()
+        sub.alignment = "RIGHT"
+        sub.label(
+            text=bpy.app.translations.pgettext("{count} selected").format(
+                count=selected_count
+            )
+        )
+
+        box.prop(
+            settings,
+            "filter_text",
+            text="",
+            icon="VIEWZOOM",
+            # Blender translates the placeholder itself
+            placeholder="Search",
+        )
 
         row = box.row()
 

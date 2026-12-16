@@ -24,6 +24,9 @@ translations_dict = {
         # Panel UI strings
         ("*", "Select a mesh object with vertex groups"): "頂点グループを持つメッシュオブジェクトを選択してください",
         ("*", "Select Source Groups"): "マージ元グループを選択",
+        ("*", "{count} selected"): "{count}個選択中",
+        ("*", "Search"): "検索",
+        ("*", "Show only source groups whose name contains this text"): "名前にこの文字列を含むマージ元グループだけを表示",
         ("*", "Merge Selected Groups"): "選択した頂点グループをマージ",
         ("*", "Switch to Weight Paint Mode"): "ウェイトペイントモードに切り替え",
         

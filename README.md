@@ -9,6 +9,7 @@ You can quickly merge vertex groups without having to set up multiple Vertex Wei
 - **Weight Control**: Option to maintain total weight ≤ 1.0
 - **Group Preservation**: Option to keep source groups after merging
 - **Range Selection**: Shift+Click to select multiple vertex groups at once
+- **Search**: Filter the source group list by name
 
 ## How to Use
 1. Select a mesh object with vertex groups
@@ -42,6 +43,12 @@ The range always starts from the last clicked checkbox, so you can keep extendin
 ### Examples
 - **To turn ON a range**: Click Group_01 (OFF→ON), then Shift+Click Group_05 (OFF→ON). Result: Group_01 through Group_05 will all be turned ON
 - **To turn OFF a range**: Click Group_03 (ON→OFF), then Shift+Click Group_07 (ON→OFF). Result: Group_03 through Group_07 will all be turned OFF
+
+## Search
+Type in the search field above the source groups list to show only the vertex groups whose names contain the text (case-insensitive).
+
+- Shift+Click range selection only affects the groups currently shown in the list
+- Groups that are checked stay checked even when hidden by the search, and they are merged too. The number of selected groups is shown at the top right of the list
 
 ## Requirements
 Blender 4.2.0 or higher
