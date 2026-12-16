@@ -23,6 +23,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Range selection now works by Shift+Clicking a checkbox; the "Range Selection Mode" toggle has been removed
 - The list's built-in filter options (filter by name, sort by name, reverse, invert) are replaced by the search field
 
+### Fixed
+
+- Fix merging into another object's same-named vertex groups when the active object was changed while the panel was not visible; merging is now disabled until the panel refreshes the source group list
+
 ### 追加
 
 - マージ元グループの一覧を名前で絞り込める検索欄を追加しました（Shift+クリックの範囲選択は表示中のグループだけが対象です）。
@@ -33,6 +37,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - チェックボックスを Shift+クリックして範囲選択できるようにしました。「範囲選択モード」の切り替えは廃止しました。
 - 一覧の組み込みフィルター（名前での絞り込み、名前順の並べ替え、逆順、反転）は、検索欄に置き換えました。
+
+### 修正
+
+- パネルが表示されていない状態でアクティブオブジェクトを切り替えてマージすると、切り替え先のオブジェクトにある同じ名前の頂点グループがマージ・削除される問題を修正しました。パネルでマージ元グループの一覧が更新されるまで、マージは実行できなくなります。
 
 ## [0.6.0] - 2026-04-01
 
